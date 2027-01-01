@@ -1,0 +1,27 @@
+name: Patch loading hint
+"on": workflow_dispatch
+permissions:
+  contents: write
+jobs:
+  patch:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Hide loading hint only when game is ready
+        run: |
+          python3 << 'PY'
+          html = open("index.html", encoding="utf-8").read()
+          old = 'addEventListener("load",function(){var e=document.getElementById("loading");if(e)e.remove()})'
+          new = '(function(){function done(){var e=document.getElementById("loading");if(e)e.remove()}var t=setInterval(function(){var h=document.getElementById("hint");if(h&&h.style.top){clearInterval(t);done()}},100);setTimeout(function(){clearInterval(t);done()},15000)})()'
+          assert old in html
+          open("index.html", "w", encoding="utf-8").write(html.replace(old, new, 1))
+          print("loading hint patched")
+          PY
+      - name: Commit patch
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add index.html
+          git rm -q .github/workflows/patch-loading.yml
+          git commit -m "Hide loading hint when game is ready"
+          git push
