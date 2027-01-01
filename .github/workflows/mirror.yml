@@ -122,7 +122,7 @@ jobs:
                           rel = './' + target
                       for prefix in (BASE, ''):
                           ap = prefix + '/' + target
-                          for q in ('\"', \"'\", '`'):
+                          for q in (chr(34), chr(39), chr(96)):
                               text = text.replace(q + ap + q, q + rel + q)
                               text = text.replace(q + ap + '?', q + rel + '?')
                           text = text.replace('\\\"' + ap + '\\\"', '\\\"' + rel + '\\\"')
@@ -141,7 +141,7 @@ jobs:
                           rel_dir = './' + d + '/'
                       for prefix in (BASE, ''):
                           ap = prefix + '/' + d + '/'
-                          for q in ('\"', \"'\", '`'):
+                          for q in (chr(34), chr(39), chr(96)):
                               text = text.replace(q + ap, q + rel_dir)
                               text = text.replace(q + ap.rstrip('/') + q, q + rel_dir.rstrip('/') + q)
                   text = text.replace('\"' + BASE + '/\"', '\"./\"')
