@@ -1,0 +1,168 @@
+name: Mirror game site
+
+on:
+  push:
+    paths:
+      - .github/workflows/mirror.yml
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  mirror:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download same-origin game files
+        run: |
+          python3 - <<'PY'
+          import html, os, posixpath, re, sys, urllib.parse, urllib.request
+          BASE = 'https://corgi-pinch-pop-726.melody0607.chatgpt.site'
+          HOST = urllib.parse.urlparse(BASE).netloc
+          EXTS = 'js mjs css png jpg jpeg webp gif svg ico avif mp3 wav ogg m4a mp4 webm woff woff2 ttf otf json txt xml webmanifest html'.split()
+          EXTPAT = '|'.join(EXTS)
+          queue = ['/', '/favicon.ico']
+          seen = set()
+          files = {}
+          external = set()
+          def enqueue(ref, base_url):
+              ref = html.unescape(ref.strip().strip('\"\'`'))
+              if not ref or ref.startswith(('data:', 'blob:', 'mailto:', 'tel:', '#', 'javascript:')):
+                  return
+              ref = ref.replace('\\/', '/')
+              absu = urllib.parse.urljoin(base_url, ref)
+              p = urllib.parse.urlparse(absu)
+              if p.netloc != HOST:
+                  external.add(absu)
+                  return
+              path = urllib.parse.unquote(p.path)
+              if path in ('', '/'):
+                  item = '/'
+              else:
+                  ext = posixpath.splitext(path)[1][1:].lower()
+                  if ext not in EXTS:
+                      return
+                  item = path + (('?' + p.query) if p.query else '')
+              if item not in seen and item not in queue:
+                  queue.append(item)
+              if not ref.startswith(('/', '.', 'http')):
+                  enqueue('/' + ref, BASE + '/')
+          while queue and len(files) < 300:
+              item = queue.pop(0)
+              if item in seen:
+                  continue
+              seen.add(item)
+              print('FETCH', item, flush=True)
+              req = urllib.request.Request(BASE + item, headers={'User-Agent': 'Mozilla/5.0', 'Accept': '*/*'})
+              try:
+                  with urllib.request.urlopen(req, timeout=30) as r:
+                      data = r.read()
+                      ctype = r.headers.get_content_type()
+              except Exception as e:
+                  print('SKIP', item, e)
+                  continue
+              path = urllib.parse.unquote(urllib.parse.urlparse(item).path)
+              save = 'index.html' if path in ('', '/') else path.lstrip('/')
+              if save.endswith('/'):
+                  save += 'index.html'
+              ext = posixpath.splitext(save)[1][1:].lower()
+              head = data[:300].lower()
+              if save != 'index.html' and ext not in ('html', 'svg', 'xml') and (b'<!doctype html' in head or b'<html' in head):
+                  print('SKIP html-fallback', item, ctype, len(data))
+                  continue
+              if save in files:
+                  continue
+              files[save] = data
+              print('SAVED', save, len(data), ctype)
+              if ext in ('html', 'js', 'mjs', 'css', 'json', 'txt', 'xml', 'webmanifest') or save == 'index.html':
+                  text = data.decode('utf-8', 'ignore').replace('\\/', '/')
+                  base_url = BASE + '/' if save == 'index.html' else BASE + '/' + save
+                  refs = []
+                  refs += re.findall(r'(?:src|href|poster|data-src)\s*=\s*[\"\']([^\"\']+)[\"\']', text)
+                  for ss in re.findall(r'srcset\s*=\s*[\"\']([^\"\']+)[\"\']', text):
+                      refs += [part.strip().split()[0] for part in ss.split(',') if part.strip()]
+                  refs += re.findall(r'url\(\s*[\"\']?([^)\"\']+)[\"\']?\s*\)', text)
+                  refs += re.findall(r'[\"\'`]([^\"\'`\s]{1,400}?\.(?:' + EXTPAT + r')(?:\?[^\"\'`\s]*)?)[\"\'`]', text)
+                  refs += re.findall(r'(?<![\w.-])(/[A-Za-z0-9._~%/-]+\.(?:' + EXTPAT + r')(?:\?[A-Za-z0-9._~%&=/-]*)?)', text)
+                  for ref in refs:
+                      enqueue(ref, base_url)
+          print('FILES', sorted((k, len(v)) for k, v in files.items()))
+          print('EXTERNAL', sorted(external))
+          if 'index.html' not in files:
+              sys.exit('no index.html downloaded')
+          index_text = files['index.html'].decode('utf-8', 'ignore')
+          print('INDEX_REFS', re.findall(r'(?:src|href)\s*=\s*[\"\']([^\"\']+)[\"\']', index_text))
+          print('INDEX_HEAD_START')
+          print(index_text[:6000])
+          print('INDEX_HEAD_END')
+          print('INDEX_TAIL_START')
+          print(index_text[-3000:])
+          print('INDEX_TAIL_END')
+          dirs = set()
+          for target in files:
+              parts = target.split('/')[:-1]
+              for i in range(1, len(parts) + 1):
+                  dirs.add('/'.join(parts[:i]))
+          for save, data in files.items():
+              if save.startswith('.github/') or save == 'README.md':
+                  continue
+              ext = posixpath.splitext(save)[1][1:].lower()
+              if ext in ('html', 'js', 'mjs', 'css', 'json', 'txt', 'xml', 'webmanifest') or save == 'index.html':
+                  text = data.decode('utf-8', 'ignore')
+                  is_css = ext == 'css'
+                  for target in sorted(files, key=len, reverse=True):
+                      if target == 'index.html':
+                          continue
+                      if is_css:
+                          rel = posixpath.relpath(target, posixpath.dirname(save) or '.')
+                          if not rel.startswith('.'):
+                              rel = './' + rel
+                      else:
+                          rel = './' + target
+                      for prefix in (BASE, ''):
+                          ap = prefix + '/' + target
+                          for q in ('\"', \"'\", '`'):
+                              text = text.replace(q + ap + q, q + rel + q)
+                              text = text.replace(q + ap + '?', q + rel + '?')
+                          text = text.replace('\\\"' + ap + '\\\"', '\\\"' + rel + '\\\"')
+                          text = text.replace('(' + ap + ')', '(' + rel + ')')
+                          text = text.replace('(' + ap + '?', '(' + rel + '?')
+                          text = text.replace('=' + ap + ' ', '=' + rel + ' ')
+                          text = text.replace('=' + ap + '>', '=' + rel + '>')
+                          text = text.replace(' ' + ap + ' ', ' ' + rel + ' ')
+                  for d in sorted(dirs, key=len, reverse=True):
+                      if is_css:
+                          rel_dir = posixpath.relpath(d, posixpath.dirname(save) or '.')
+                          if not rel_dir.startswith('.'):
+                              rel_dir = './' + rel_dir
+                          rel_dir += '/'
+                      else:
+                          rel_dir = './' + d + '/'
+                      for prefix in (BASE, ''):
+                          ap = prefix + '/' + d + '/'
+                          for q in ('\"', \"'\", '`'):
+                              text = text.replace(q + ap, q + rel_dir)
+                              text = text.replace(q + ap.rstrip('/') + q, q + rel_dir.rstrip('/') + q)
+                  text = text.replace('\"' + BASE + '/\"', '\"./\"')
+                  data = text.encode('utf-8')
+              parent = os.path.dirname(save)
+              if parent:
+                  os.makedirs(parent, exist_ok=True)
+              with open(save, 'wb') as f:
+                  f.write(data)
+              print('WROTE', save, len(data))
+          open('.nojekyll', 'w').close()
+          PY
+      - name: Commit game files
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git status --short
+          if git diff --cached --quiet; then
+            echo "No changes"
+          else
+            git commit -m "Deploy corgi game files"
+            git push
+          fi
