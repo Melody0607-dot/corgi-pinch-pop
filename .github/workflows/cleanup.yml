@@ -1,0 +1,31 @@
+name: Cleanup Cloudflare script
+
+on:
+  push:
+    paths:
+      - .github/workflows/cleanup.yml
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Remove Cloudflare challenge script
+        run: |
+          rm -rf cdn-cgi .github/workflows/cleanup.yml
+          python3 - <<'PY'
+          import re
+          t = open('index.html', encoding='utf-8').read()
+          t = re.sub(r'<script\b[^>]*>(?:(?!</script>).)*?cdn-cgi.*?</script>', '', t, flags=re.S)
+          open('index.html', 'w', encoding='utf-8').write(t)
+          print('cdn-cgi remaining', 'cdn-cgi' in t)
+          PY
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git status --short
+          git diff --cached --quiet || (git commit -m "Remove Cloudflare challenge script" && git push)
